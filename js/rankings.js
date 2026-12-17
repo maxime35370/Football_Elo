@@ -281,6 +281,26 @@ function displayRanking() {
     });
 }
 
+// Badge de sanction : « (−1) » si le retrait est compté, « ⚖️ −1 en appel » sinon
+function sanctionBadgeHtml(team) {
+    const list = Array.isArray(team.sanctions) ? team.sanctions : [];
+    if (list.length === 0) return '';
+    const label = x => `${x.points} pt · ${x.motif || 'sanction'} · décidé le ${x.decideLe || '?'} · ${x.statut}`;
+    let html = '';
+    if (team.sanctionPoints) {
+        const t = list.filter(x => x.statut === 'ferme').map(label).join(' | ');
+        html += ` <small class="sanction-badge" title="${t.replace(/"/g, '&quot;')}">(${team.sanctionPoints})</small>`;
+    }
+    const pending = list.filter(x => x.statut === 'appel' || x.statut === 'sursis');
+    if (pending.length > 0) {
+        const n = pending.reduce((s, x) => s + (Number(x.points) || 0), 0);
+        const t = pending.map(label).join(' | ');
+        const kind = pending.every(x => x.statut === 'sursis') ? 'sursis' : 'en appel';
+        html += ` <small class="sanction-badge pending" title="${t.replace(/"/g, '&quot;')}">⚖️ ${n} ${kind}</small>`;
+    }
+    return html;
+}
+
 // Créer une ligne de classement
 function createRankingRow(team, position) {
     const row = document.createElement('tr');
@@ -334,7 +354,7 @@ function createRankingRow(team, position) {
         <td>${team.goalsFor}</td>
         <td>${team.goalsAgainst}</td>
         <td class="${team.goalDifference >= 0 ? 'positive' : 'negative'}">${team.goalDifference > 0 ? '+' : ''}${team.goalDifference}</td>
-        <td class="points">${team.points}</td>
+        <td class="points">${team.points}${sanctionBadgeHtml(team)}</td>
         <td class="form-cell">${formHTML || '-'}</td>
         <td class="streak-cell">${streakHTML}</td>
     `;
