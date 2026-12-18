@@ -444,8 +444,29 @@ function sanctionEffectiveMatchDay(seasonName, decideLe) {
     return last + 1;
 }
 
+// Sauvegarde locale + Firebase, en vérifiant le résultat Firebase (saveSeasons ne
+// lève pas d'erreur en cas de refus : il renvoie false). Écrire dans seasons/list
+// exige d'être connecté en admin : sinon « Missing or insufficient permissions »
+// et la sanction ne resterait que dans CE navigateur.
 async function _persistSeasons(seasons) {
-    return saveSeasons(seasons);
+    try {
+        localStorage.setItem(SEASONS_STORAGE_KEY, JSON.stringify(seasons));
+    } catch (e) {
+        console.error('❌ Sauvegarde locale impossible :', e.message);
+        return false;
+    }
+    if (typeof firebaseService === 'undefined' || !navigator.onLine) {
+        console.warn('⚠️ Hors ligne ou Firebase absent : enregistré dans ce navigateur seulement.');
+        return false;
+    }
+    const ok = await firebaseService.saveSeasons(seasons);
+    if (ok) {
+        console.log('☁️ Synchronisé avec Firebase : visible par tous les visiteurs.');
+    } else {
+        console.warn('⚠️ NON synchronisé avec Firebase (permissions refusées). La sanction n\'existe que dans CE navigateur. ' +
+            'Relance la commande depuis une page admin connectée (pages/admin/teams-manager.html).');
+    }
+    return ok;
 }
 
 // Ajoute une sanction. team = nom court (« OM ») OU teamId.
@@ -486,7 +507,8 @@ async function addSanction(opts) {
         createdAt: new Date().toISOString()
     };
     season.sanctions = (season.sanctions || []).concat(sanction);
-    saveSeasons(seasons);
+    const synced = await _persistSeasons(seasons);
+    sanction.synchronisee = synced;
     console.log(`⚖️ Sanction enregistrée : ${sanction.points} pt (${sanction.statut}) — ${o.team || teamId}, ${sanction.motif}, à compter de la J${sanction.aPartirJournee}. id = ${sanction.id}`);
     return sanction;
 }
@@ -499,8 +521,8 @@ async function setSanctionStatus(id, statut, seasonName) {
     if (!sanction) { console.error(`❌ Sanction "${id}" introuvable`); return false; }
     sanction.statut = statut;
     sanction.updatedAt = new Date().toISOString();
-    saveSeasons(seasons);
-    console.log(`⚖️ Sanction ${id} → ${statut}`);
+    const synced = await _persistSeasons(seasons);
+    console.log(`⚖️ Sanction ${id} → ${statut}${synced ? '' : ' (non synchronisée)'}`);
     return true;
 }
 
