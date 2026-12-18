@@ -10,7 +10,9 @@ const CURRENT_SEASON_KEY = 'footballEloCurrentSeason';
 //     endDate: null, // null si en cours
 //     isActive: true,
 //     teamIds: [1, 2, 3, 5, 7], // IDs des équipes participantes
-//     createdAt: "2024-08-01T00:00:00Z"
+//     createdAt: "2024-08-01T00:00:00Z",
+//     sanctions: [ { id, teamId, points: -1, statut: 'appel', motif: 'DNCG',
+//                    decideLe: '2026-12-17', aPartirJournee: 18 } ]   // optionnel
 // }
 
 // Initialiser le système de saisons
@@ -389,4 +391,124 @@ if (typeof document !== 'undefined') {
             console.log(`✅ ${seasons.length} saison(s) synchronisée(s) depuis Firebase`);
         }
     });
+}
+
+// ===============================
+// SANCTIONS (retraits de points, ex. DNCG)
+// ===============================
+// Stockées dans la saison (season.sanctions), donc synchronisées avec Firebase
+// comme le reste des saisons. Elles ne modifient QUE le classement officiel
+// (points) — jamais l'Elo, les stats ni les résultats des matchs.
+//
+// statut :
+//   'ferme'  → compté dans le classement
+//   'appel'  → affiché (« −1 en appel ») mais PAS compté tant que l'appel court
+//   'sursis' → affiché mais pas compté
+//   'annule' → ignoré
+//
+// Utilisation (console) :
+//   await addSanction({ team: 'OM', points: -1, statut: 'appel', motif: 'DNCG' })
+//   await setSanctionStatus('<id>', 'ferme')      // appel perdu : le point est retiré
+//   await setSanctionStatus('<id>', 'annule')     // appel gagné
+//   listSanctions()
+const SANCTION_COUNTED = ['ferme'];
+const SANCTION_PENDING = ['appel', 'sursis'];
+
+function getSeasonSanctions(seasonName) {
+    const season = getStoredSeasons().find(s => s.name === (seasonName || getCurrentSeason()));
+    return (season && Array.isArray(season.sanctions)) ? season.sanctions : [];
+}
+
+// Points retirés (négatif) comptés dans le classement jusqu'à une journée.
+// upToMatchDay vide = classement actuel. Une sanction ne s'applique aux vues
+// « jusqu'à la journée N » que si N ≥ sa journée d'effet (l'historique d'avant
+// la décision reste inchangé).
+function getSanctionPoints(teamId, seasonName, upToMatchDay) {
+    return getSeasonSanctions(seasonName)
+        .filter(x => String(x.teamId) === String(teamId) && SANCTION_COUNTED.includes(x.statut))
+        .filter(x => !upToMatchDay || upToMatchDay >= (x.aPartirJournee || 0))
+        .reduce((n, x) => n + (Number(x.points) || 0), 0);
+}
+
+// Sanctions affichées mais non comptées (appel en cours, sursis)
+function getPendingSanctions(teamId, seasonName) {
+    return getSeasonSanctions(seasonName)
+        .filter(x => String(x.teamId) === String(teamId) && SANCTION_PENDING.includes(x.statut));
+}
+
+// Dernière journée jouée AVANT une date + 1 = première journée où la sanction compte
+function sanctionEffectiveMatchDay(seasonName, decideLe) {
+    const matches = (typeof getStoredMatches === 'function' ? getStoredMatches() : [])
+        .filter(m => m.season === seasonName && m.finalScore && m.date && String(m.date).split('T')[0] <= decideLe);
+    const last = matches.reduce((mx, m) => Math.max(mx, parseInt(m.matchDay) || 0), 0);
+    return last + 1;
+}
+
+async function _persistSeasons(seasons) {
+    return saveSeasons(seasons);
+}
+
+// Ajoute une sanction. team = nom court (« OM ») OU teamId.
+async function addSanction(opts) {
+    const o = Object.assign({ points: -1, statut: 'appel', motif: 'DNCG', season: null, decideLe: null, aPartirJournee: null }, opts || {});
+    const seasonName = o.season || getCurrentSeason();
+
+    // Repartir de la version Firebase pour ne pas écraser une modification récente
+    if (typeof firebaseService !== 'undefined' && navigator.onLine) {
+        try {
+            const fresh = await firebaseService.getSeasons();
+            if (Array.isArray(fresh) && fresh.length > 0) localStorage.setItem(SEASONS_STORAGE_KEY, JSON.stringify(fresh));
+        } catch (e) { console.warn('⚠️ Saisons Firebase non relues :', e.message); }
+    }
+
+    const seasons = getStoredSeasons();
+    const season = seasons.find(s => s.name === seasonName);
+    if (!season) { console.error(`❌ Saison "${seasonName}" introuvable`); return null; }
+
+    let teamId = o.teamId;
+    if (teamId == null && o.team != null) {
+        const t = getStoredTeams().find(x => x.shortName === o.team || x.name === o.team || String(x.id) === String(o.team));
+        if (!t) { console.error(`❌ Équipe "${o.team}" introuvable`); return null; }
+        teamId = t.id;
+    }
+    if (teamId == null) { console.error('❌ Précise team: "OM" (ou teamId)'); return null; }
+    if (!['ferme', 'appel', 'sursis', 'annule'].includes(o.statut)) { console.error('❌ statut : ferme | appel | sursis | annule'); return null; }
+
+    const decideLe = o.decideLe || new Date().toISOString().split('T')[0];
+    const sanction = {
+        id: 's_' + Date.now(),
+        teamId,
+        points: -Math.abs(Number(o.points) || 0),
+        statut: o.statut,
+        motif: o.motif,
+        decideLe,
+        aPartirJournee: o.aPartirJournee != null ? o.aPartirJournee : sanctionEffectiveMatchDay(seasonName, decideLe),
+        createdAt: new Date().toISOString()
+    };
+    season.sanctions = (season.sanctions || []).concat(sanction);
+    saveSeasons(seasons);
+    console.log(`⚖️ Sanction enregistrée : ${sanction.points} pt (${sanction.statut}) — ${o.team || teamId}, ${sanction.motif}, à compter de la J${sanction.aPartirJournee}. id = ${sanction.id}`);
+    return sanction;
+}
+
+async function setSanctionStatus(id, statut, seasonName) {
+    if (!['ferme', 'appel', 'sursis', 'annule'].includes(statut)) { console.error('❌ statut : ferme | appel | sursis | annule'); return false; }
+    const seasons = getStoredSeasons();
+    const season = seasons.find(s => s.name === (seasonName || getCurrentSeason()));
+    const sanction = season && (season.sanctions || []).find(x => x.id === id);
+    if (!sanction) { console.error(`❌ Sanction "${id}" introuvable`); return false; }
+    sanction.statut = statut;
+    sanction.updatedAt = new Date().toISOString();
+    saveSeasons(seasons);
+    console.log(`⚖️ Sanction ${id} → ${statut}`);
+    return true;
+}
+
+function listSanctions(seasonName) {
+    const rows = getSeasonSanctions(seasonName).map(x => {
+        const t = getStoredTeams().find(tt => String(tt.id) === String(x.teamId));
+        return { id: x.id, équipe: t ? t.shortName : x.teamId, points: x.points, statut: x.statut, motif: x.motif, décidéLe: x.decideLe, àPartirJournée: x.aPartirJournee };
+    });
+    console.table(rows);
+    return rows;
 }

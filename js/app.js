@@ -313,6 +313,22 @@ function generateRanking(upToMatchDay, season, fromMatchDay, rankingMode, locati
                 stats = calculateTeamStats(team.id, upToMatchDay, season, fromMatchDay, locationFilter);
                 break;
         }
+        // Sanctions (retraits de points) : seulement le classement OFFICIEL —
+        // pas les variantes mi-temps / sans temps additionnel / domicile-extérieur
+        // / plage de journées. Un retrait « en appel » est affiché mais pas compté.
+        const isOfficial = (!rankingMode || rankingMode === 'all') && !fromMatchDay &&
+            (!locationFilter || locationFilter === 'all');
+        if (isOfficial && typeof getSanctionPoints === 'function') {
+            const adj = getSanctionPoints(team.id, season, upToMatchDay);
+            const pending = getPendingSanctions(team.id, season);
+            stats = Object.assign({}, stats, {
+                pointsBeforeSanction: stats.points,
+                points: stats.points + adj,
+                sanctionPoints: adj,
+                sanctionPending: pending.reduce((n, x) => n + (Number(x.points) || 0), 0),
+                sanctions: getSeasonSanctions(season).filter(x => String(x.teamId) === String(team.id) && x.statut !== 'annule')
+            });
+        }
         ranking.push({
             ...team,
             ...stats

@@ -4110,6 +4110,8 @@ function calculateRankingAtMatchday(upToMatchDay) {
             if (gf > ga) points += 3;
             else if (gf === ga) points += 1;
         });
+        // Retraits de points comptés (sanctions 'ferme') à partir de leur journée d'effet
+        if (typeof getSanctionPoints === 'function') points += getSanctionPoints(team.id, currentSeason, upToMatchDay);
         return {
             id: team.id,
             name: team.name,

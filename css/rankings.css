@@ -1367,3 +1367,15 @@ tr.relegation .pos-badge {
 .pmf-strength-item.equal .pmf-strength-value { color: #d4ac0d; }
 .pmf-strength-item.weaker { border-left-color: #e74c3c; }
 .pmf-strength-item.weaker .pmf-strength-value { color: #e74c3c; }
+
+/* Sanctions (retrait de points) */
+.sanction-badge {
+    color: #c0392b;
+    font-weight: 600;
+    cursor: help;
+}
+
+.sanction-badge.pending {
+    color: #b9770e;
+    font-weight: 500;
+}
